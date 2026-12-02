@@ -42,6 +42,9 @@ RUN yarn install --production --frozen-lockfile
 # Stage 3: Final image
 FROM ${NODE_IMAGE} AS runner
 
+ARG APP_REVISION
+ENV APP_REVISION=$APP_REVISION
+
 # Install tini for signal handling and require the DSA-6613-1 zlib fix.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates openssl tini zlib1g \

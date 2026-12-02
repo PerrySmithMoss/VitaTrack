@@ -43,6 +43,8 @@ async function startServer() {
     // Public process liveness, outside GraphQL and its auth/CSRF middleware.
     // Listen starts only after Apollo initialization; no DB query per health hit.
     app.get("/healthz", (_req, res) => {
+      const revision = process.env.APP_REVISION;
+      if (revision && /^[a-f0-9]{40}$/.test(revision)) res.set("X-App-Revision", revision);
       res.status(200).set("Cache-Control", "no-store").json({ status: "ok" });
     });
     app.use(cookieParser());

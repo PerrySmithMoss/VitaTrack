@@ -60,6 +60,8 @@ jobs:
           cache-dependency-path: client/yarn.lock
       - run: yarn install --frozen-lockfile
       - run: yarn test
+      - name: Verify production probe with fixtures
+        run: node --test ../scripts/production-smoke.test.mjs
       - run: yarn build
 
   build-api-image:
@@ -67,9 +69,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker build --platform linux/amd64 -t portfolio-api-test ./server
+      - run: docker build --platform linux/amd64 --build-arg APP_REVISION="$GITHUB_SHA" -t portfolio-api-test ./server
       - name: Test migrations and authenticated API flows in the built image
-        run: sh server/scripts/test-image.sh portfolio-api-test
+        run: SMOKE_API_REVISION="$GITHUB_SHA" sh server/scripts/test-image.sh portfolio-api-test
 
   build-and-push-image:
     outputs:
@@ -119,6 +121,7 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: APP_REVISION=${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
           no-cache: true
@@ -197,7 +200,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for attempt in {1..6}; do
+          for _ in {1..6}; do
             if (
               curl --fail --silent --show-error --max-time 10 --json '{"query":"{ __typename }"}' https://vita-track-api.perrysmithmoss.com/graphql |
                 jq -e '.data.__typename == "Query" and (.errors | not)' >/dev/null
