@@ -40,7 +40,7 @@ for package in client server; do
     yarn audit --registry https://registry.npmjs.org
   )
 done
-node --test scripts/production-smoke.test.mjs
+node --test scripts/production-smoke.test.mjs scripts/verify-api-release.test.mjs
 (cd client && yarn test && yarn build)
 (cd server && yarn build)
 
@@ -76,6 +76,7 @@ wait_for() {
 }
 wait_for "$api/healthz" "$api_pid"
 wait_for "$web/" "$web_pid"
+node scripts/verify-api-release.mjs "$api" "$APP_REVISION"
 SMOKE_API_ORIGIN="$api" SMOKE_API_REVISION="$APP_REVISION" SMOKE_FOOD_DATA_FIXTURE=1 \
   node server/scripts/smoke-api.mjs
 node --test scripts/maintenance-web.test.mjs
