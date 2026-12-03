@@ -53,6 +53,9 @@ jobs:
       NEXT_PUBLIC_SERVER_ENDPOINT: http://localhost:5500
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
@@ -69,9 +72,28 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker build --platform linux/amd64 --build-arg APP_REVISION="$GITHUB_SHA" -t portfolio-api-test ./server
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: docker build --platform linux/amd64 --build-arg APP_REVISION="$(git rev-parse HEAD)" -t portfolio-api-test ./server
       - name: Test migrations and authenticated API flows in the built image
-        run: SMOKE_API_REVISION="$GITHUB_SHA" sh server/scripts/test-image.sh portfolio-api-test
+        run: SMOKE_API_REVISION="$(git rev-parse HEAD)" sh server/scripts/test-image.sh portfolio-api-test
+
+  maintenance-fixture:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - run: docker build -f scripts/maintenance.Dockerfile -t vitatrack-maintenance-test:rm-0001 scripts
+      - name: Run the worker fixture gate on the exact pull request head
+        run: |
+          git archive HEAD | docker run --rm --init -i --cap-drop=ALL --security-opt no-new-privileges \
+            --pids-limit 600 --memory 5g --shm-size 512m -e CI=true vitatrack-maintenance-test:rm-0001 \
+            /bin/sh -c 'set -e; test "$(id -u)" -ne 0; cd /tmp; mkdir app; cd app; tar xf -; sh scripts/maintenance-check.sh'
 
   build-and-push-image:
     outputs:
