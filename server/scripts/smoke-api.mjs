@@ -60,6 +60,7 @@ const loginQuery = 'mutation ($email: String!, $password: String!) { loginUserWi
 assert.ok((await graphql(loginQuery, { email, password: 'invalid' })).data.loginUserWithEmailAndPassword.errors?.length);
 const login = await graphql(loginQuery, { email, password });
 assert.equal(login.data.loginUserWithEmailAndPassword.data?.id, userId);
+const sessionCookies = Object.fromEntries(login.cookie.split('; ').map(cookie => cookie.split('=')));
 const profile = await graphql(
   '{ getCurrentUser { data { id } } getCurrentUsersNutrition { data { id } } getUsersWorkouts { data { id } } }',
   {}, login.cookie,
@@ -70,13 +71,17 @@ assert.deepEqual(profile.data.getUsersWorkouts.data, []);
 console.log('GraphQL registration, sign-in, nutrition and activity reads passed');
 
 if (process.env.SMOKE_FOOD_DATA_FIXTURE) {
-  async function lookup(action, value, cookie = '') {
-    const response = await fetch(new URL('/food-data', origin), {
+  function requestFood(action, value, cookie = '') {
+    return fetch(new URL('/food-data', origin), {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie },
       body: JSON.stringify({ action, value }),
       signal: AbortSignal.timeout(10000),
     });
+  }
+
+  async function lookup(action, value, cookie) {
+    const response = await requestFood(action, value, cookie);
     if (response.status === 429) {
       assert.match(response.headers.get('retry-after') ?? '', /^[1-9][0-9]*$/);
     }
@@ -85,11 +90,17 @@ if (process.env.SMOKE_FOOD_DATA_FIXTURE) {
 
   assert.equal((await lookup('search', 'banana')).status, 401);
   assert.equal((await lookup('search', 'banana', 'accessToken=forged')).status, 401);
+  assert.equal((await lookup('search', 'banana', 'refreshToken=invalid')).status, 401);
   for (const value of [0, 1.5, '2709224', Number.MAX_SAFE_INTEGER + 1]) {
     assert.equal((await lookup('details', value, login.cookie)).status, 400);
   }
   const match = { id: 2709224, name: 'Banana, raw' };
   assert.deepEqual(await lookup('search', 'banana', login.cookie), { status: 200, data: [match] });
+  const refreshCookie = `refreshToken=${sessionCookies.refreshToken}`;
+  const renewed = await requestFood('search', 'banana', refreshCookie);
+  assert.equal(renewed.status, 200);
+  assert.match(renewed.headers.get('set-cookie') ?? '', /^accessToken=/);
+  assert.deepEqual(await renewed.json(), [match]);
   assert.deepEqual(await lookup('details', match.id, login.cookie), {
     status: 200,
     data: {
@@ -106,11 +117,27 @@ if (process.env.SMOKE_FOOD_DATA_FIXTURE) {
   );
   assert.ok(extraLookups.some(({ status }) => status === 429), 'the account limit is enforced');
   assert.ok(extraLookups.every(({ status }) => status === 200 || status === 429));
-  console.log('Authenticated FoodData Central search, portions, nutrients, and provider errors, and rate limit passed');
+  const renewals = await Promise.all(
+    Array.from({ length: 11 }, () => requestFood('search', 'banana', refreshCookie)),
+  );
+  for (const renewal of renewals) {
+    assert.ok([200, 429].includes(renewal.status));
+    assert.match(renewal.headers.get('set-cookie') ?? '', /^accessToken=/,
+      'lookup exhaustion does not refund or block an admitted session renewal');
+    await renewal.body?.cancel();
+  }
+  const limitedRenewal = await requestFood('search', 'banana', refreshCookie);
+  assert.equal(limitedRenewal.status, 429);
+  assert.equal(limitedRenewal.headers.get('retry-after'), '10');
+  assert.equal(limitedRenewal.headers.get('x-access-token'), null);
+  assert.equal(limitedRenewal.headers.get('set-cookie'), null);
+  assert.deepEqual(await limitedRenewal.json(), {
+    message: 'Too many session renewals. Please try again shortly.',
+  });
+  console.log('Food lookup, provider errors and independent session renewal limits passed');
 }
 
 const currentUserQuery = '{ getCurrentUser { data { id } } }';
-const sessionCookies = Object.fromEntries(login.cookie.split('; ').map(cookie => cookie.split('=')));
 for (const [cookie, use] of [['accessToken', 'access'], ['refreshToken', 'refresh']]) {
   const claims = JSON.parse(Buffer.from(sessionCookies[cookie].split('.')[1], 'base64url'));
   assert.equal(claims.tokenUse, use);

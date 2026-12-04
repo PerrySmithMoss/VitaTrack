@@ -1,5 +1,5 @@
 import prisma from "../lib/prisma";
-import { signJwt, verifyJwt } from "../utils/jwt";
+import { signJwt } from "../utils/jwt";
 import { findUserById } from "./user.service";
 
 export async function createSession(userId: string, userAgent: string) {
@@ -23,15 +23,9 @@ export async function createSession(userId: string, userAgent: string) {
   return session;
 }
 
-export async function reIssueAccessToken(refreshToken: string) {
-  const { decoded } = verifyJwt(refreshToken, "refresh");
-
-  if (!decoded || !decoded.session) return false;
-
+export async function reIssueAccessToken(verifiedUserId: string) {
   const session = await prisma.session.findUnique({
-    where: {
-      userId: decoded.session,
-    },
+    where: { userId: verifiedUserId },
   });
 
   if (!session || !session.valid) return false;
