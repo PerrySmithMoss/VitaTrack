@@ -1,5 +1,5 @@
 import prisma from "../lib/prisma";
-import { signJwt } from "../utils/jwt";
+import { signJwt, verifyJwt } from "../utils/jwt";
 import { findUserById } from "./user.service";
 
 export async function createSession(userId: string, userAgent: string) {
@@ -23,9 +23,24 @@ export async function createSession(userId: string, userAgent: string) {
   return session;
 }
 
-export async function reIssueAccessToken(verifiedUserId: string) {
+export type ReserveSessionRenewal = (userId: string) => Promise<number | null | "invalid">;
+
+export async function reIssueAccessToken(refreshToken: string, reserveRenewal?: ReserveSessionRenewal) {
+  const { decoded } = verifyJwt(refreshToken, "refresh");
+
+  if (!decoded || !decoded.session) return false;
+
+  // Food lookups must reserve an account slot before reading the signed-in session.
+  if (reserveRenewal) {
+    const renewal = await reserveRenewal(decoded.session);
+    if (renewal === "invalid") return false;
+    if (renewal !== null) return renewal;
+  }
+
   const session = await prisma.session.findUnique({
-    where: { userId: verifiedUserId },
+    where: {
+      userId: decoded.session,
+    },
   });
 
   if (!session || !session.valid) return false;

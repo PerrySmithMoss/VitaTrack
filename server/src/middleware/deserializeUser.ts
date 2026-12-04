@@ -2,38 +2,70 @@ import { MiddlewareFn } from "type-graphql";
 import type { Request, Response } from "express";
 import { PrismaContext } from "../types/PrismaContext";
 import { verifyJwt } from "../utils/jwt";
-import { reIssueAccessToken } from "../services/session.service";
+import { reIssueAccessToken, type ReserveSessionRenewal } from "../services/session.service";
 import { accessTokenCookieOptions } from "../constants/cookieOptions";
-
-type ReserveRenewal = (userId: string) => Promise<number | null | "invalid">;
 
 export async function deserializeSession(
   req: Request,
   res: Response,
-  reserveRenewal?: ReserveRenewal,
+  reserveRenewal?: ReserveSessionRenewal,
 ): Promise<number | null> {
+  // Extract access and refresh token from the requests cookies
   const { accessToken, refreshToken } = req.cookies;
-  const access = verifyJwt(accessToken, "access");
-  if (access.decoded) {
-    res.locals.user = access.decoded;
+
+  if (!accessToken) {
+    if (refreshToken) {
+      // Generate a new access token using the user's refresh token
+      const newAccessToken = await reIssueAccessToken(refreshToken, reserveRenewal);
+      if (typeof newAccessToken === "number") return newAccessToken;
+
+      if (newAccessToken) {
+        // Set header & cookie with the new access token in response
+        res.setHeader("x-access-token", newAccessToken);
+
+        res.cookie(
+          "accessToken",
+          newAccessToken,
+          accessTokenCookieOptions
+        );
+      }
+
+      // Verify the new access token
+      const result = verifyJwt(newAccessToken, "access");
+
+      // Attach the decoded user to the response for later use
+      res.locals.user = result.decoded;
+    }
     return null;
   }
-  if (accessToken && !access.expired) return null;
 
-  const { decoded: refresh } = verifyJwt(refreshToken, "refresh");
-  if (!refresh) return null;
+  // There is an access token
+  const { decoded, expired } = verifyJwt(accessToken, "access");
 
-  // The food route admits only verified account IDs before any session reads.
-  const renewal = await reserveRenewal?.(refresh.id);
-  if (renewal === "invalid") return null;
-  if (renewal !== undefined && renewal !== null) return renewal;
-
-  const newAccessToken = await reIssueAccessToken(refresh.session);
-  if (newAccessToken) {
-    res.setHeader("x-access-token", newAccessToken);
-    res.cookie("accessToken", newAccessToken, accessTokenCookieOptions);
+  if (decoded) {
+    // If there is an access token just attach the decoded user to the response for later use
+    res.locals.user = decoded;
+    return null;
   }
-  res.locals.user = verifyJwt(newAccessToken, "access").decoded;
+
+  if (expired && refreshToken) {
+    const newAccessToken = await reIssueAccessToken(refreshToken, reserveRenewal);
+    if (typeof newAccessToken === "number") return newAccessToken;
+
+    if (newAccessToken) {
+      res.setHeader("x-access-token", newAccessToken);
+
+      res.cookie(
+        "accessToken",
+        newAccessToken,
+        accessTokenCookieOptions
+      );
+    }
+
+    const result = verifyJwt(newAccessToken, "access");
+
+    res.locals.user = result.decoded;
+  }
   return null;
 }
 

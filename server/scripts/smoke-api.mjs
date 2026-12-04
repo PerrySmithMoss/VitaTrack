@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 
 const origin = process.env.SMOKE_API_ORIGIN ?? 'http://127.0.0.1:5500';
 const id = process.env.SMOKE_ID ?? randomUUID();
@@ -126,7 +126,14 @@ if (process.env.SMOKE_FOOD_DATA_FIXTURE) {
       'lookup exhaustion does not refund or block an admitted session renewal');
     await renewal.body?.cancel();
   }
-  const limitedRenewal = await requestFood('search', 'banana', refreshCookie);
+  const tokenHeader = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+  const expiredClaims = Buffer.from(JSON.stringify({
+    id: userId, session: userId, tokenUse: 'access', exp: 1,
+  })).toString('base64url');
+  const unsigned = `${tokenHeader}.${expiredClaims}`;
+  const signature = createHmac('sha256', 'fixture-signing-key-for-smoke-tests').update(unsigned).digest('base64url');
+  const expiredAccess = `accessToken=${unsigned}.${signature}`;
+  const limitedRenewal = await requestFood('search', 'banana', `${expiredAccess}; ${refreshCookie}`);
   assert.equal(limitedRenewal.status, 429);
   assert.equal(limitedRenewal.headers.get('retry-after'), '10');
   assert.equal(limitedRenewal.headers.get('x-access-token'), null);
