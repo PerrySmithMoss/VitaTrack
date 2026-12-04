@@ -30,11 +30,12 @@ export async function reIssueAccessToken(refreshToken: string, reserveRenewal?: 
 
   if (!decoded || !decoded.session) return false;
 
-  // Food lookups must reserve an account slot before reading the signed-in session.
+  // The food lookup reservation validates the active session in the same query.
   if (reserveRenewal) {
     const renewal = await reserveRenewal(decoded.session);
     if (renewal === "invalid") return false;
     if (renewal !== null) return renewal;
+    return signJwt(decoded.session, "access");
   }
 
   const session = await prisma.session.findUnique({

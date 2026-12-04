@@ -18,6 +18,9 @@ test("FoodData Central request budgets", async (t) => {
     })),
   );
   const [first, second] = users;
+  await prisma.session.createMany({
+    data: users.map(({ id }) => ({ userId: id, userAgent: "renewal budget fixture" })),
+  });
   const keys = ["usda", ...users.map(({ id }) => `account:${id}`)];
   const reset = () => prisma.foodLookupBudget.deleteMany({ where: { key: { in: keys } } });
   t.after(async () => {
@@ -69,6 +72,9 @@ test("FoodData Central request budgets", async (t) => {
     const previous = await prisma.foodLookupBudget.findUniqueOrThrow({ where });
     assert.equal(previous.renewalNextSlotAt, null);
     assert.equal(await reserveFoodLookupRenewal(first.id), null);
+    const initialized = await prisma.foodLookupBudget.findUniqueOrThrow({ where });
+    assert.ok(initialized.renewalNextSlotAt instanceof Date);
+    assert.deepEqual(initialized.nextSlotAt, previous.nextSlotAt);
     await prisma.foodLookupBudget.update({
       where,
       data: { renewalNextSlotAt: new Date(Date.now() - 120_000) },
@@ -77,6 +83,21 @@ test("FoodData Central request budgets", async (t) => {
     assert.ok(decisions.every((decision) => decision === null));
     const current = await prisma.foodLookupBudget.findUniqueOrThrow({ where });
     assert.deepEqual(current.nextSlotAt, previous.nextSlotAt);
+  });
+
+  await t.test("revoked sessions cannot spend an account renewal slot", async () => {
+    await reset();
+    const where = { userId: second.id };
+    const accountKey = `account:${second.id}`;
+    await prisma.session.update({ where, data: { valid: false } });
+    try {
+      const decisions = await Promise.all(Array.from({ length: 15 }, () => reserveFoodLookupRenewal(second.id)));
+      assert.ok(decisions.every((decision) => decision === "invalid"));
+      assert.equal(await prisma.foodLookupBudget.findUnique({ where: { key: accountKey } }), null);
+    } finally {
+      await prisma.session.update({ where, data: { valid: true } });
+    }
+    assert.equal(await reserveFoodLookupRenewal(second.id), null);
   });
 
   await t.test("an idle account refills", async () => {

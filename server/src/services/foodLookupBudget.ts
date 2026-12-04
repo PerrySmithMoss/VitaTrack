@@ -12,23 +12,25 @@ export async function reserveFoodLookupRenewal(userId: string): Promise<number |
   const { intervalSeconds, burst } = accountBudget;
   // Renewal has its own clock so provider failures cannot refund the session work.
   const [decision] = await prisma.$queryRaw<{ admitted: boolean }[]>`
-    WITH account AS (
-      SELECT "id" FROM "User" WHERE "id" = ${userId}
+    WITH active_session AS (
+      SELECT "userId" FROM "Session" WHERE "userId" = ${userId} AND "valid"
     ), reserved AS (
       INSERT INTO "FoodLookupBudget" ("key", "userId", "nextSlotAt", "renewalNextSlotAt")
-      SELECT ${accountKey(userId)}, "id", statement_timestamp(),
+      SELECT ${accountKey(userId)}, "userId", statement_timestamp(),
              statement_timestamp() + ${intervalSeconds}::integer * INTERVAL '1 second'
-      FROM account
+      FROM active_session
       ON CONFLICT ("key") DO UPDATE
-        SET "renewalNextSlotAt" = GREATEST("FoodLookupBudget"."renewalNextSlotAt", statement_timestamp())
-                                + ${intervalSeconds}::integer * INTERVAL '1 second'
+        SET "renewalNextSlotAt" = GREATEST(
+                                  COALESCE("FoodLookupBudget"."renewalNextSlotAt", statement_timestamp()),
+                                  statement_timestamp()
+                                ) + ${intervalSeconds}::integer * INTERVAL '1 second'
         WHERE "FoodLookupBudget"."renewalNextSlotAt" IS NULL
            OR "FoodLookupBudget"."renewalNextSlotAt" <= statement_timestamp()
                 + ${(burst - 1) * intervalSeconds}::integer * INTERVAL '1 second'
       RETURNING "userId"
     )
     SELECT reserved."userId" IS NOT NULL AS admitted
-    FROM account LEFT JOIN reserved ON reserved."userId" = account."id"
+    FROM active_session LEFT JOIN reserved USING ("userId")
   `;
   if (!decision) return "invalid";
   return decision.admitted ? null : intervalSeconds;
