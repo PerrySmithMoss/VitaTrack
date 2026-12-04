@@ -82,6 +82,9 @@ if (process.env.SMOKE_FOOD_DATA_FIXTURE) {
 
   assert.equal((await lookup('search', 'banana')).status, 401);
   assert.equal((await lookup('search', 'banana', 'accessToken=forged')).status, 401);
+  for (const value of [0, 1.5, '2709224', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.equal((await lookup('details', value, login.cookie)).status, 400);
+  }
   const match = { id: 2709224, name: 'Banana, raw' };
   assert.deepEqual(await lookup('search', 'banana', login.cookie), { status: 200, data: [match] });
   assert.deepEqual(await lookup('details', match.id, login.cookie), {

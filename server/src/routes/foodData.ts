@@ -75,7 +75,8 @@ export async function foodData(req: Request, res: Response) {
     return res.status(503).json({ message: "Food lookup is unavailable" });
   }
 
-  const url = new URL(search ? "foods/search" : `food/${value}`, base);
+  const url = search ? new URL("foods/search", base) : new URL("food/", base);
+  if (details) url.pathname += String(value);
   url.searchParams.set("api_key", config.usdaFdcApiKey);
   try {
     const response = await fetch(url, {
