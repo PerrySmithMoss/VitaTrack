@@ -77,6 +77,9 @@ if (process.env.SMOKE_FOOD_DATA_FIXTURE) {
       body: JSON.stringify({ action, value }),
       signal: AbortSignal.timeout(10000),
     });
+    if (response.status === 429) {
+      assert.match(response.headers.get('retry-after') ?? '', /^[1-9][0-9]*$/);
+    }
     return { status: response.status, data: await response.json() };
   }
 
@@ -98,7 +101,12 @@ if (process.env.SMOKE_FOOD_DATA_FIXTURE) {
   assert.deepEqual(await lookup('search', 'rate limit', login.cookie), {
     status: 502, data: { message: 'Food lookup is unavailable' },
   });
-  console.log('Authenticated FoodData Central search, portions, nutrients, and provider errors passed');
+  const extraLookups = await Promise.all(
+    Array.from({ length: 12 }, () => lookup('search', 'banana', login.cookie)),
+  );
+  assert.ok(extraLookups.some(({ status }) => status === 429), 'the account limit is enforced');
+  assert.ok(extraLookups.every(({ status }) => status === 200 || status === 429));
+  console.log('Authenticated FoodData Central search, portions, nutrients, and provider errors, and rate limit passed');
 }
 
 const currentUserQuery = '{ getCurrentUser { data { id } } }';
