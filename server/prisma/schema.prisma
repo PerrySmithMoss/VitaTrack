@@ -40,10 +40,11 @@ model User {
 }
 
 model FoodLookupBudget {
-  key        String   @id
-  userId     String?  @unique
-  user       User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
-  nextSlotAt DateTime @db.Timestamptz(6)
+  key               String    @id
+  userId            String?   @unique
+  user              User?     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nextSlotAt        DateTime  @db.Timestamptz(6)
+  renewalNextSlotAt DateTime? @db.Timestamptz(6)
 }
 
 model Session {

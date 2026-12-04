@@ -23,10 +23,20 @@ export async function createSession(userId: string, userAgent: string) {
   return session;
 }
 
-export async function reIssueAccessToken(refreshToken: string) {
+export type ReserveSessionRenewal = (userId: string) => Promise<number | null | "invalid">;
+
+export async function reIssueAccessToken(refreshToken: string, reserveRenewal?: ReserveSessionRenewal) {
   const { decoded } = verifyJwt(refreshToken, "refresh");
 
   if (!decoded || !decoded.session) return false;
+
+  // The food lookup reservation validates the active session in the same query.
+  if (reserveRenewal) {
+    const renewal = await reserveRenewal(decoded.session);
+    if (renewal === "invalid") return false;
+    if (renewal !== null) return renewal;
+    return signJwt(decoded.session, "access");
+  }
 
   const session = await prisma.session.findUnique({
     where: {

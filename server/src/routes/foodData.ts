@@ -1,7 +1,7 @@
 import type { Request, Response } from "express";
 import { config } from "../config/config";
 import { deserializeSession } from "../middleware/deserializeUser";
-import { reserveFoodLookup } from "../services/foodLookupBudget";
+import { reserveFoodLookup, reserveFoodLookupRenewal } from "../services/foodLookupBudget";
 
 const base = "https://api.nal.usda.gov/fdc/v1/";
 const surveyFoods = "Survey (FNDDS)";
@@ -68,18 +68,22 @@ export async function foodData(req: Request, res: Response) {
     return res.status(400).json({ message: "Invalid food lookup" });
   }
 
-  await deserializeSession(req, res);
-  if (!res.locals.user) {
-    return res.status(401).json({ message: "Sign in to look up foods" });
-  }
-  if (!config.usdaFdcApiKey) {
-    return res.status(503).json({ message: "Food lookup is unavailable" });
-  }
-
-  const url = search ? new URL("foods/search", base) : new URL("food/", base);
-  if (details) url.pathname += String(value);
-  url.searchParams.set("api_key", config.usdaFdcApiKey);
   try {
+    const renewalRetryAfter = await deserializeSession(req, res, reserveFoodLookupRenewal);
+    if (renewalRetryAfter !== null) {
+      return res.set("Retry-After", String(renewalRetryAfter))
+        .status(429).json({ message: "Too many session renewals. Please try again shortly." });
+    }
+    if (!res.locals.user) {
+      return res.status(401).json({ message: "Sign in to look up foods" });
+    }
+    if (!config.usdaFdcApiKey) {
+      return res.status(503).json({ message: "Food lookup is unavailable" });
+    }
+
+    const url = search ? new URL("foods/search", base) : new URL("food/", base);
+    if (details) url.pathname += String(value);
+    url.searchParams.set("api_key", config.usdaFdcApiKey);
     const retryAfter = await reserveFoodLookup(res.locals.user.id);
     if (retryAfter !== null) {
       return res.set("Retry-After", String(retryAfter))

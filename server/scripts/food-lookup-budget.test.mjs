@@ -9,7 +9,7 @@ assert.equal(database.username, "fixture");
 assert.equal(database.pathname, "/fixture");
 
 const { default: { default: prisma } } = await import("../dist/lib/prisma.js");
-const { reserveFoodLookup } = await import("../dist/services/foodLookupBudget.js");
+const { reserveFoodLookup, reserveFoodLookupRenewal } = await import("../dist/services/foodLookupBudget.js");
 
 test("FoodData Central request budgets", async (t) => {
   const users = await Promise.all(
@@ -18,6 +18,9 @@ test("FoodData Central request budgets", async (t) => {
     })),
   );
   const [first, second] = users;
+  await prisma.session.createMany({
+    data: users.map(({ id }) => ({ userId: id, userAgent: "renewal budget fixture" })),
+  });
   const keys = ["usda", ...users.map(({ id }) => `account:${id}`)];
   const reset = () => prisma.foodLookupBudget.deleteMany({ where: { key: { in: keys } } });
   t.after(async () => {
@@ -48,6 +51,53 @@ test("FoodData Central request budgets", async (t) => {
     });
     const deniedIndex = results.findIndex((result) => result === 4);
     assert.equal(await reserveFoodLookup(users[Math.floor(deniedIndex / 12)].id), null);
+  });
+
+  await t.test("renewal has an atomic account budget independent of food and provider reservations", async () => {
+    await reset();
+    const decisions = await Promise.all(Array.from({ length: 15 }, () => reserveFoodLookupRenewal(first.id)));
+    assert.equal(decisions.filter((decision) => decision === null).length, 12);
+    assert.equal(decisions.filter((decision) => decision === 10).length, 3);
+    assert.equal(await reserveFoodLookupRenewal(second.id), null);
+    assert.equal(await reserveFoodLookupRenewal("missing-fixture-account"), "invalid");
+    assert.equal(await prisma.foodLookupBudget.findUnique({ where: { key: "usda" } }), null);
+    assert.equal(await reserveFoodLookup(first.id), null);
+    assert.equal(await reserveFoodLookupRenewal(first.id), 10);
+  });
+
+  await t.test("renewal initializes an existing account row and refills independently", async () => {
+    await reset();
+    assert.equal(await reserveFoodLookup(first.id), null);
+    const where = { userId: first.id };
+    const previous = await prisma.foodLookupBudget.findUniqueOrThrow({ where });
+    assert.equal(previous.renewalNextSlotAt, null);
+    assert.equal(await reserveFoodLookupRenewal(first.id), null);
+    const initialized = await prisma.foodLookupBudget.findUniqueOrThrow({ where });
+    assert.ok(initialized.renewalNextSlotAt instanceof Date);
+    assert.deepEqual(initialized.nextSlotAt, previous.nextSlotAt);
+    await prisma.foodLookupBudget.update({
+      where,
+      data: { renewalNextSlotAt: new Date(Date.now() - 120_000) },
+    });
+    const decisions = await Promise.all(Array.from({ length: 12 }, () => reserveFoodLookupRenewal(first.id)));
+    assert.ok(decisions.every((decision) => decision === null));
+    const current = await prisma.foodLookupBudget.findUniqueOrThrow({ where });
+    assert.deepEqual(current.nextSlotAt, previous.nextSlotAt);
+  });
+
+  await t.test("revoked sessions cannot spend an account renewal slot", async () => {
+    await reset();
+    const where = { userId: second.id };
+    const accountKey = `account:${second.id}`;
+    await prisma.session.update({ where, data: { valid: false } });
+    try {
+      const decisions = await Promise.all(Array.from({ length: 15 }, () => reserveFoodLookupRenewal(second.id)));
+      assert.ok(decisions.every((decision) => decision === "invalid"));
+      assert.equal(await prisma.foodLookupBudget.findUnique({ where: { key: accountKey } }), null);
+    } finally {
+      await prisma.session.update({ where, data: { valid: true } });
+    }
+    assert.equal(await reserveFoodLookupRenewal(second.id), null);
   });
 
   await t.test("an idle account refills", async () => {

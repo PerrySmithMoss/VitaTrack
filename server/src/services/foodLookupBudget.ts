@@ -6,6 +6,36 @@ const providerBudget = { intervalSeconds: 4, burst: 20 };
 const providerKey = "usda";
 const providerExhausted = new Error("FoodData Central request budget exhausted");
 
+const accountKey = (userId: string) => `account:${userId}`;
+
+export async function reserveFoodLookupRenewal(userId: string): Promise<number | null | "invalid"> {
+  const { intervalSeconds, burst } = accountBudget;
+  // Renewal has its own clock so provider failures cannot refund the session work.
+  const [decision] = await prisma.$queryRaw<{ admitted: boolean }[]>`
+    WITH active_session AS (
+      SELECT "userId" FROM "Session" WHERE "userId" = ${userId} AND "valid"
+    ), reserved AS (
+      INSERT INTO "FoodLookupBudget" ("key", "userId", "nextSlotAt", "renewalNextSlotAt")
+      SELECT ${accountKey(userId)}, "userId", statement_timestamp(),
+             statement_timestamp() + ${intervalSeconds}::integer * INTERVAL '1 second'
+      FROM active_session
+      ON CONFLICT ("key") DO UPDATE
+        SET "renewalNextSlotAt" = GREATEST(
+                                  COALESCE("FoodLookupBudget"."renewalNextSlotAt", statement_timestamp()),
+                                  statement_timestamp()
+                                ) + ${intervalSeconds}::integer * INTERVAL '1 second'
+        WHERE "FoodLookupBudget"."renewalNextSlotAt" IS NULL
+           OR "FoodLookupBudget"."renewalNextSlotAt" <= statement_timestamp()
+                + ${(burst - 1) * intervalSeconds}::integer * INTERVAL '1 second'
+      RETURNING "userId"
+    )
+    SELECT reserved."userId" IS NOT NULL AS admitted
+    FROM active_session LEFT JOIN reserved USING ("userId")
+  `;
+  if (!decision) return "invalid";
+  return decision.admitted ? null : intervalSeconds;
+}
+
 async function reserveSlot(
   db: Prisma.TransactionClient,
   key: string,
@@ -31,7 +61,7 @@ async function reserveSlot(
 export async function reserveFoodLookup(userId: string): Promise<number | null> {
   try {
     return await prisma.$transaction(async (db) => {
-      if (!await reserveSlot(db, `account:${userId}`, userId, accountBudget)) {
+      if (!await reserveSlot(db, accountKey(userId), userId, accountBudget)) {
         return accountBudget.intervalSeconds;
       }
       if (!await reserveSlot(db, providerKey, null, providerBudget)) {
