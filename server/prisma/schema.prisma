@@ -36,6 +36,14 @@ model User {
   foods     Food[]
   session   Session?
   workouts  Workout[]
+  foodLookupBudget FoodLookupBudget?
+}
+
+model FoodLookupBudget {
+  key        String   @id
+  userId     String?  @unique
+  user       User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  nextSlotAt DateTime @db.Timestamptz(6)
 }
 
 model Session {

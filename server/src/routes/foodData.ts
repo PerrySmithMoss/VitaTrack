@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { config } from "../config/config";
 import { deserializeSession } from "../middleware/deserializeUser";
+import { reserveFoodLookup } from "../services/foodLookupBudget";
 
 const base = "https://api.nal.usda.gov/fdc/v1/";
 const surveyFoods = "Survey (FNDDS)";
@@ -79,6 +80,12 @@ export async function foodData(req: Request, res: Response) {
   if (details) url.pathname += String(value);
   url.searchParams.set("api_key", config.usdaFdcApiKey);
   try {
+    const retryAfter = await reserveFoodLookup(res.locals.user.id);
+    if (retryAfter !== null) {
+      return res.set("Retry-After", String(retryAfter))
+        .status(429).json({ message: "Too many food lookups. Please try again shortly." });
+    }
+
     const response = await fetch(url, {
       ...(search && {
         method: "POST",

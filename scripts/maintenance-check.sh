@@ -79,4 +79,5 @@ wait_for "$web/" "$web_pid"
 node scripts/verify-api-release.mjs "$api" "$APP_REVISION"
 SMOKE_API_ORIGIN="$api" SMOKE_API_REVISION="$APP_REVISION" SMOKE_FOOD_DATA_FIXTURE=1 \
   node server/scripts/smoke-api.mjs
+node --test server/scripts/food-lookup-budget.test.mjs
 node --test scripts/maintenance-web.test.mjs
