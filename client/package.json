@@ -56,8 +56,8 @@
     "typescript": "^6.0.3"
   },
   "resolutions": {
-    "**/@typescript-eslint/typescript-estree/minimatch": "11.0.8",
-    "**/graphql-config/minimatch": "11.0.8",
+    "**/@typescript-eslint/typescript-estree/minimatch": "11.0.10",
+    "**/graphql-config/minimatch": "11.0.10",
     "cross-spawn": "7.1.2",
     "ws": "8.23.0"
   },

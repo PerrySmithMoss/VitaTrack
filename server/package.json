@@ -44,7 +44,7 @@
     "node": "26.x"
   },
   "resolutions": {
-    "nodemon/minimatch": "11.0.8",
+    "nodemon/minimatch": "11.0.10",
     "cross-spawn": "7.1.2",
     "effect": "3.22.1"
   }
