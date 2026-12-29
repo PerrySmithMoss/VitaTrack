@@ -48,7 +48,26 @@ async function startServer() {
       res.status(200).set("Cache-Control", "no-store").json({ status: "ok" });
     });
     app.use(cookieParser());
-    app.post("/food-data", express.json({ limit: "2kb" }), foodData);
+    const foodDataRequests = new Map<string, { count: number; resetAt: number }>();
+    const foodDataRateLimit = (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      const now = Date.now();
+      const key = req.socket.remoteAddress ?? "unknown";
+      const current = foodDataRequests.get(key);
+      const windowMs = 60_000;
+      const maxRequests = 30;
+      const entry = !current || current.resetAt <= now
+        ? { count: 0, resetAt: now + windowMs }
+        : current;
+
+      entry.count += 1;
+      foodDataRequests.set(key, entry);
+      if (entry.count > maxRequests) {
+        res.set("Retry-After", String(Math.ceil((entry.resetAt - now) / 1000)));
+        return res.status(429).json({ error: "Too many requests" });
+      }
+      next();
+    };
+    app.post("/food-data", express.json({ limit: "2kb" }), foodDataRateLimit, foodData);
 
     const schema = await buildSchema({
       resolvers: [
