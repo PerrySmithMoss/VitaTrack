@@ -113,6 +113,13 @@ test("FoodData Central request budgets", async (t) => {
     assert.equal(await reserveFoodLookupRenewal(second.id), null);
   });
 
+  await t.test("an existing user without a session cannot create a renewal budget", async () => {
+    await reset();
+    await prisma.session.delete({ where: { userId: second.id } });
+    assert.equal(await reserveFoodLookupRenewal(second.id), "invalid");
+    assert.equal(await prisma.foodLookupBudget.findUnique({ where: { userId: second.id } }), null);
+  });
+
   await t.test("an idle account refills", async () => {
     await reset();
     assert.equal(await reserveFoodLookup(first.id), null);

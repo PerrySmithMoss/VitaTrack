@@ -15,9 +15,10 @@ export async function reserveFoodLookupRenewal(userId: string): Promise<number |
   // Renewal has its own clock so provider failures cannot refund the session work.
   const [decision] = await prisma.$queryRaw<{ admitted: boolean }[]>`
     WITH active_session AS (
-      SELECT s."userId" FROM "Session" s
-      JOIN "User" u ON u."id" = s."userId"
-      WHERE s."userId" = ${userId} AND s."valid"
+      SELECT u."id" AS "userId" FROM "User" u
+      WHERE u."id" = ${userId} AND EXISTS (
+        SELECT 1 FROM "Session" s WHERE s."userId" = u."id" AND s."valid"
+      )
       FOR NO KEY UPDATE OF u
     ), reserved AS (
       INSERT INTO "FoodLookupBudget" ("key", "userId", "nextSlotAt", "renewalNextSlotAt")
