@@ -8,12 +8,18 @@ const providerExhausted = new Error("FoodData Central request budget exhausted")
 
 const accountKey = (userId: string) => `account:${userId}`;
 
+// Both reservation paths lock the same user before inserting an account budget.
+// ON CONFLICT ("key") alone can't arbitrate concurrent inserts on the unique "userId".
 export async function reserveFoodLookupRenewal(userId: string): Promise<number | null | "invalid"> {
   const { intervalSeconds, burst } = accountBudget;
   // Renewal has its own clock so provider failures cannot refund the session work.
   const [decision] = await prisma.$queryRaw<{ admitted: boolean }[]>`
     WITH active_session AS (
-      SELECT "userId" FROM "Session" WHERE "userId" = ${userId} AND "valid"
+      SELECT u."id" AS "userId" FROM "User" u
+      WHERE u."id" = ${userId} AND EXISTS (
+        SELECT 1 FROM "Session" s WHERE s."userId" = u."id" AND s."valid"
+      )
+      FOR NO KEY UPDATE OF u
     ), reserved AS (
       INSERT INTO "FoodLookupBudget" ("key", "userId", "nextSlotAt", "renewalNextSlotAt")
       SELECT ${accountKey(userId)}, "userId", statement_timestamp(),
@@ -47,7 +53,9 @@ async function reserveSlot(
     INSERT INTO "FoodLookupBudget" ("key", "userId", "nextSlotAt")
     SELECT ${key}, ${userId}::text,
            statement_timestamp() + ${intervalSeconds}::integer * INTERVAL '1 second'
-    WHERE ${userId}::text IS NULL OR EXISTS (SELECT 1 FROM "User" WHERE "id" = ${userId}::text)
+    WHERE ${userId}::text IS NULL OR EXISTS (
+      SELECT 1 FROM "User" WHERE "id" = ${userId}::text FOR NO KEY UPDATE
+    )
     ON CONFLICT ("key") DO UPDATE
       SET "nextSlotAt" = GREATEST("FoodLookupBudget"."nextSlotAt", statement_timestamp())
                          + ${intervalSeconds}::integer * INTERVAL '1 second'

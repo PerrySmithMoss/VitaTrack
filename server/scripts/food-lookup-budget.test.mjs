@@ -65,6 +65,19 @@ test("FoodData Central request budgets", async (t) => {
     assert.equal(await reserveFoodLookupRenewal(first.id), 10);
   });
 
+  await t.test("concurrent first lookups and renewals share one row with independent bursts", async () => {
+    await reset();
+    const results = await Promise.all(
+      Array.from({ length: 12 }, () => [
+        reserveFoodLookup(first.id),
+        reserveFoodLookupRenewal(first.id),
+      ]).flat(),
+    );
+    assert.ok(results.every((result) => result === null));
+    assert.equal(await reserveFoodLookup(first.id), 10);
+    assert.equal(await reserveFoodLookupRenewal(first.id), 10);
+  });
+
   await t.test("renewal initializes an existing account row and refills independently", async () => {
     await reset();
     assert.equal(await reserveFoodLookup(first.id), null);
@@ -98,6 +111,13 @@ test("FoodData Central request budgets", async (t) => {
       await prisma.session.update({ where, data: { valid: true } });
     }
     assert.equal(await reserveFoodLookupRenewal(second.id), null);
+  });
+
+  await t.test("an existing user without a session cannot create a renewal budget", async () => {
+    await reset();
+    await prisma.session.delete({ where: { userId: second.id } });
+    assert.equal(await reserveFoodLookupRenewal(second.id), "invalid");
+    assert.equal(await prisma.foodLookupBudget.findUnique({ where: { userId: second.id } }), null);
   });
 
   await t.test("an idle account refills", async () => {
